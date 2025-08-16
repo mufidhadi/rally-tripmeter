@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trip Dashboard</title>
+  <style>
+    body {
+      background: black;
+      color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 0;
+      padding: 0;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 20px;
+      font-size: 1em;
+      background: #111;
+    }
+    .topbar div span.label {
+      font-size: 0.8em;
+      color: gray;
+      display: block;
+    }
+    .section {
+      margin: 20px 0;
+    }
+    .value {
+      font-size: 3em;
+      font-weight: bold;
+    }
+    .small {
+      font-size: 1.5em;
+      color: gray;
+    }
+    .controls {
+      position: fixed;
+      bottom: 10px;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+    }
+    button {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 5px;
+      background: #444;
+      color: white;
+      font-size: 1em;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <span class="label">Current Time</span>
+      <span id="currentTime">00:00</span>
+    </div>
+    <div>
+      <span class="label">Trip Duration</span>
+      <span id="elapsedTime">00:00:00</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div>HEADING</div>
+    <div id="heading" class="value">0°</div>
+  </div>
+
+  <div class="section">
+    <div>TRIP METER</div>
+    <div id="tripKm" class="value">0.00 KM</div>
+    <div id="tripM" class="small">0.00 M</div>
+  </div>
+
+  <div class="section">
+    <div>CURRENT SPEED</div>
+    <div id="speed" class="value">0.00 KPH</div>
+  </div>
+
+  <div class="section">
+    <div>AVERAGE TRIP SPEED</div>
+    <div id="avgSpeed" class="small">0.00 KPH</div>
+  </div>
+
+  <div class="controls">
+    <button onclick="toggleTrip()" id="tripBtn">Start</button>
+    <button onclick="resetTrip()">Reset</button>
+    <button onclick="toggleFullscreen()">Fullscreen</button>
+  </div>
+
+  <script>
+    let watchId, tripActive = false;
+    let totalDistance = 0;
+    let lastPos = null;
+    let startTime = null;
+    let stepCount = 0;
+    const stepLength = 0.75; // meter per langkah estimasi
+
+    function toRad(x) { return x * Math.PI / 180; }
+
+    function haversine(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const dLat = toRad(lat2-lat1);
+      const dLon = toRad(lon2-lon1);
+      const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    function updateDisplay(distance, speed, avg) {
+      document.getElementById("tripKm").innerText = (distance/1000).toFixed(2) + " KM";
+      document.getElementById("tripM").innerText = distance.toFixed(2) + " M";
+      document.getElementById("speed").innerText = speed.toFixed(2) + " KPH";
+      document.getElementById("avgSpeed").innerText = avg.toFixed(2) + " KPH";
+    }
+
+    function toggleTrip() {
+      if (!tripActive) {
+        startTime = Date.now();
+        // GPS Watcher
+        watchId = navigator.geolocation.watchPosition(pos => {
+          if (pos.coords.accuracy <= 20) {
+            if (lastPos) {
+              const d = haversine(lastPos.lat, lastPos.lon, pos.coords.latitude, pos.coords.longitude);
+              if (d > 1) totalDistance += d;
+            }
+            lastPos = {lat: pos.coords.latitude, lon: pos.coords.longitude};
+          }
+          let speed = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+          let avg = totalDistance / ((Date.now()-startTime)/1000) * 3.6;
+          updateDisplay(totalDistance, speed, avg);
+        }, err => console.error(err), { enableHighAccuracy: true, maximumAge: 1000, timeout: 5000 });
+
+        // Accelerometer fallback (step detection)
+        if (window.DeviceMotionEvent) {
+          window.addEventListener('devicemotion', e => {
+            let acc = e.accelerationIncludingGravity;
+            if (!acc) return;
+            let magnitude = Math.sqrt(acc.x*acc.x + acc.y*acc.y + acc.z*acc.z);
+            if (magnitude > 12) { // threshold deteksi langkah sederhana
+              let now = Date.now();
+              if (!window.lastStepTime || now - window.lastStepTime > 400) { // minimal 0.4s antar langkah
+                stepCount++;
+                totalDistance += stepLength;
+                window.lastStepTime = now;
+                let avg = totalDistance / ((Date.now()-startTime)/1000) * 3.6;
+                updateDisplay(totalDistance, 0, avg);
+              }
+            }
+          });
+        }
+
+        tripActive = true;
+        document.getElementById("tripBtn").innerText = "Pause";
+      } else {
+        navigator.geolocation.clearWatch(watchId);
+        tripActive = false;
+        document.getElementById("tripBtn").innerText = "Start";
+      }
+    }
+
+    function resetTrip() {
+      totalDistance = 0;
+      lastPos = null;
+      startTime = Date.now();
+      stepCount = 0;
+      updateDisplay(0,0,0);
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen();
+      } else {
+        if (document.exitFullscreen) {
+          document.exitFullscreen();
+        }
+      }
+    }
+
+    if (window.DeviceOrientationEvent) {
+      window.addEventListener('deviceorientationabsolute', e => {
+        if (e.alpha !== null) {
+          document.getElementById("heading").innerText = e.alpha.toFixed(1) + "°";
+        }
+      }, true);
+    }
+
+    function updateClocks() {
+      let now = new Date();
+      let hh = String(now.getHours()).padStart(2,'0');
+      let mm = String(now.getMinutes()).padStart(2,'0');
+      document.getElementById("currentTime").innerText = hh+":"+mm;
+
+      if (tripActive && startTime) {
+        let diff = Date.now() - startTime;
+        let h = String(Math.floor(diff/3600000)).padStart(2,'0');
+        let m = String(Math.floor((diff%3600000)/60000)).padStart(2,'0');
+        let s = String(Math.floor((diff%60000)/1000)).padStart(2,'0');
+        document.getElementById("elapsedTime").innerText = h+":"+m+":"+s;
+      }
+    }
+    setInterval(updateClocks, 1000);
+  </script>
+</body>
+</html>
